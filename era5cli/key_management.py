@@ -149,7 +149,12 @@ def load_era5cli_config() -> Tuple[str, str]:
 
 def write_era5cli_config(url: str, key: str):
     ERA5CLI_CONFIG_PATH.parent.mkdir(exist_ok=True, parents=True)
-    with open(ERA5CLI_CONFIG_PATH, mode="w", encoding="utf-8") as f:
+
+    def _opener(path, flags):
+        return os.open(path, flags, 0o600)
+
+    with open(ERA5CLI_CONFIG_PATH, mode="w", encoding="utf-8", opener=_opener) as f:
+        os.chmod(ERA5CLI_CONFIG_PATH, 0o600)
         f.write(f"url: {url}\n")
         f.write(f"key: {key}\n")
 
