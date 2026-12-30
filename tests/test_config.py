@@ -1,3 +1,6 @@
+import os
+import stat
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -77,6 +80,47 @@ class TestEra5CliConfig:
             key_management.write_era5cli_config(url="b", key="uid:abc-def")
             with pytest.raises(key_management.InvalidLoginError, match="Old config"):
                 key_management.load_era5cli_config()
+
+    def test_write_era5cli_config_opens_with_restricted_mode(self, empty_path_era5):
+        seen_modes = []
+        real_open = os.open
+
+        def tracking_open(path, flags, mode=0o777, *args, **kwargs):
+            seen_modes.append(mode)
+            return real_open(path, flags, mode, *args, **kwargs)
+
+        with (
+            patch("era5cli.key_management.ERA5CLI_CONFIG_PATH", empty_path_era5),
+            patch("era5cli.key_management.os.open", side_effect=tracking_open),
+        ):
+            key_management.write_era5cli_config(url="https://example.com", key="secret-key")
+            assert seen_modes == [0o600]
+            assert key_management.load_era5cli_config() == ("https://example.com", "secret-key")
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits are not enforced on Windows")
+    def test_write_era5cli_config_permissions_new_file(self, empty_path_era5):
+        with patch("era5cli.key_management.ERA5CLI_CONFIG_PATH", empty_path_era5):
+            key_management.write_era5cli_config(url="https://example.com", key="secret-key")
+            assert stat.S_IMODE(empty_path_era5.stat().st_mode) == 0o600
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits are not enforced on Windows")
+    def test_write_era5cli_config_tightens_existing_permissions(self, valid_path_era5):
+        os.chmod(valid_path_era5, 0o644)
+        assert stat.S_IMODE(valid_path_era5.stat().st_mode) == 0o644
+        with patch("era5cli.key_management.ERA5CLI_CONFIG_PATH", valid_path_era5):
+            key_management.write_era5cli_config(url="https://example.com", key="new-secret")
+            assert stat.S_IMODE(valid_path_era5.stat().st_mode) == 0o600
+            assert key_management.load_era5cli_config() == ("https://example.com", "new-secret")
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits are not enforced on Windows")
+    def test_set_config_writes_restricted_permissions(self, empty_path_era5):
+        with (
+            patch("era5cli.key_management.ERA5CLI_CONFIG_PATH", empty_path_era5),
+            patch("era5cli.key_management.attempt_cds_login", return_value=True),
+        ):
+            assert key_management.set_config(url="https://example.com", key="secret-key") is True
+            assert stat.S_IMODE(empty_path_era5.stat().st_mode) == 0o600
+            assert key_management.load_era5cli_config() == ("https://example.com", "secret-key")
 
 
 class TestConfigCdsrc:
